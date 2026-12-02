@@ -1,0 +1,10 @@
+# captures and extracted data
+*.mitm
+*.pcap
+flows.log
+keys/
+backups/
+
+# secrets
+*.p12
+!mitmproxy-ca-cert.p12
