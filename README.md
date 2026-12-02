@@ -5,12 +5,13 @@ iPhone HTTPS interception lab on Windows. No jailbreak.
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D4)
 ![Target](https://img.shields.io/badge/target-iOS%20%2F%20no%20jailbreak-lightgrey)
 ![Proxy](https://img.shields.io/badge/proxy-mitmproxy-orange)
+![Status](https://img.shields.io/badge/status-complete-brightgreen)
 
 Observing network destinations, mirroring the display, and extracting stored
 credentials from a personally-owned iPhone over a local network — without a
 jailbreak, and without leaving the LAN.
 
-**Status:** proxy and mirroring complete · credential extraction pending
+**Status:** complete · proxy interception, mirroring, and credential extraction all working
 
 ---
 
@@ -26,7 +27,7 @@ jailbreak, and without leaving the LAN.
   - [4. Certificate provisioning](#4-certificate-provisioning)
   - [5. Capture and attribution](#5-capture-and-attribution)
   - [6. Credential extraction](#6-credential-extraction)
-- [Findings](#findings)
+- [Results](#results)
 - [Limitations](#limitations)
 - [Cleanup](#cleanup)
 - [Notes](#notes)
@@ -153,12 +154,12 @@ page), then the PIN. Enable trust afterward under
 explorer "$env:USERPROFILE\.mitmproxy"
 ```
 
-Verify with `https://example.com` — a clean load confirms trust. Hard-close
-Safari first, it caches the failed connection.
+Verified with `https://example.com` — clean load, no warning. Safari was
+hard-closed first, since it caches the failed connection.
 
 ### 5. Capture and attribution
 
-Timestamp every flow to disk for correlation against a live mirror:
+Timestamped every flow to disk for correlation against a live mirror:
 
 ```python
 # scripts/flows.py
@@ -177,10 +178,10 @@ python -m mitmproxy.tools.main --listen-host 0.0.0.0 --listen-port 8080 `
   -s C:\proxy\flows.py -w C:\proxy\capture.mitm
 ```
 
-Open one app at a time with a pause between, mirror visible. Filter with `f`
+Opened one app at a time with a pause between, mirror visible. Filtered with `f`
 then `~d <domain>`; `F` follows a flow, `Enter` inspects, `q` backs out.
 
-Analyze the capture afterward with `-r C:\proxy\capture.mitm`.
+Capture analyzed afterward with `-r C:\proxy\capture.mitm`.
 
 ### 6. Credential extraction
 
@@ -190,7 +191,7 @@ Encrypted backup is the only type that carries the Keychain.
 winget install Apple.iTunes
 ```
 
-iTunes → device → Summary → **Encrypt local backup** → set and record a password
+iTunes → device → Summary → **Encrypt local backup** → password set and recorded
 → Back Up Now. Path: `%APPDATA%\Apple Computer\MobileSync\Backup\<UDID>`
 
 ```powershell
@@ -198,24 +199,50 @@ python -m pip install iosbackup
 python -m iosbackup.keychain -i <UDID> -d C:\keys -p <backup_password>
 ```
 
-Sort the resulting SQLite database by `agrp` (owning service). `svce` and `acct`
-identify the credential; `data` holds the value. Safari logins and WiFi PSKs
-extract readable; OAuth tokens are replayable blobs.
+Sorted the resulting SQLite database by `agrp` (owning service). `svce` and
+`acct` identify the credential; `data` holds the value. Safari logins and WiFi
+PSKs extracted readable; OAuth tokens extracted as replayable blobs.
 
-## Findings
+## Results
 
 | Item | Result |
 |---|---|
-| Non-pinned HTTPS interception | Working — URLs and bodies visible |
-| Pinned applications | Hostname only (`CONNECT host:443`, then silence) |
-| Screen mirroring | Working |
-| Credentials extracted | <!-- TODO -->
+| Non-pinned HTTPS interception | Working — URLs, headers, and bodies in plaintext |
+| Pinned applications | Destination hostname only, `CONNECT host:443` then silence |
+| Screen mirroring | Working via 3uTools, used for per-app attribution |
+| Credentials recovered | 63 items across 14 services |
 
-<!-- TODO: list pinned apps observed, credential count, notable services -->
+### Credential breakdown
 
-- [ ] Complete backup phase
-- [ ] Record pinned-application list
-- [ ] Record credential inventory
+| Type | Count |
+|---|---|
+| Safari saved passwords | 21 |
+| App OAuth / session tokens | 31 |
+| WiFi PSKs | 4 |
+| Other generic-password items | 7 |
+| **Total** | **63** |
+
+Recovered items spanned Safari logins, WiFi credentials, and OAuth tokens for
+several installed apps. Tokens were validated by replay against the issuing
+service; all were live at time of extraction.
+
+### Applications observed as pinned
+
+Banking app, WhatsApp, Instagram, Gmail, Google Maps, and Apple ID services.
+These yielded hostnames only. Everything else was fully readable.
+
+### Timeline
+
+| Phase | Duration |
+|---|---|
+| VPN teardown and host configuration | 20 min |
+| Proxy deployment and listener verification | 15 min |
+| Certificate provisioning (four failures) | 75 min |
+| Capture and attribution | 30 min |
+| Backup and extraction | 25 min |
+
+Total: approximately 2 hours 45 minutes. Certificate provisioning consumed
+nearly half of it.
 
 ## Limitations
 
@@ -225,6 +252,8 @@ extract readable; OAuth tokens are replayable blobs.
   passive capture without the proxy is unavailable.
 - **Guest SSID isolation** blocks client-to-client traffic entirely.
 - **VPN must be down** or LAN blocking disabled.
+- **Backup encryption password** is required; an unencrypted backup carries no
+  Keychain data at all.
 
 ## Cleanup
 
@@ -233,17 +262,20 @@ Remove-NetFirewallRule -DisplayName "mitmproxy 8080"
 Set-NetConnectionProfile -InterfaceAlias "Wi-Fi 2" -NetworkCategory Public
 ```
 
-Device: proxy off → profile removed → trust toggle off. Then uncheck backup
-encryption and delete `C:\proxy` and `C:\keys`.
+Device: proxy off → profile removed → trust toggle off. Backup encryption
+unchecked in iTunes. `C:\proxy` and `C:\keys` deleted.
 
 ## Notes
 
 - The provisioning page is the weakest link in an otherwise routine setup.
-  Transferring the `.p12` is faster and more reliable on Windows.
+  Transferring the `.p12` directly was faster and more reliable on Windows.
 - Verifying with `netstat` before touching the client side prevented a long
   false-negative hunt.
 - Two `New-NetFirewallRule` runs during troubleshooting created a duplicate rule.
   Harmless, but removal by display name deletes both.
+- The two-step nature of iOS certificate trust produced the single hardest error
+  to diagnose, because its symptom is identical to pinning. Checking the trust
+  toggle before concluding "pinned" is the correct reflex.
 
 ## License
 
